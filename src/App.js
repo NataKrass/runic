@@ -1,7 +1,6 @@
 import React, { useState, useRef } from 'react';
 import './App.css';
 
-// SVG path definitions extracted from the correct example
 const RUNES = {
   // Units (1-9)
   1: "M827 6473 c-3 -5 -7 -65 -8 -134 -1 -68 -6 -160 -10 -203 -8 -72 -7 -97 5 -85 10 10 27 186 28 294 1 77 5 115 12 115 6 0 30 -5 54 -10 40 -10 87 0 66 13 -18 10 -142 19 -147 10z",
@@ -55,314 +54,133 @@ function App() {
   const svgRef = useRef(null);
 
   const decomposeNumber = (n) => {
-    const thousands = Math.floor(n / 1000);
-    const hundreds = Math.floor((n % 1000) / 100);
-    const tens = Math.floor((n % 100) / 10);
-    const units = n % 10;
-
     const components = [];
-    if (thousands > 0) components.push(thousands * 1000);
-    if (hundreds > 0) components.push(hundreds * 100);
-    if (tens > 0) components.push(tens * 10);
-    if (units > 0) components.push(units);
-
+    if (Math.floor(n / 1000) > 0) components.push(Math.floor(n / 1000) * 1000);
+    if (Math.floor((n % 1000) / 100) > 0) components.push(Math.floor((n % 1000) / 100) * 100);
+    if (Math.floor((n % 100) / 10) > 0) components.push(Math.floor((n % 100) / 10) * 10);
+    if (n % 10 > 0) components.push(n % 10);
     return components;
+  };
+
+  const getPathStartingPoint = (pathData) => {
+    if (!pathData) return { x: 0, y: 0 };
+    const match = pathData.match(/M\s*(-?\d+)\s*(-?\d+)/);
+    return match ? { x: parseInt(match[1]), y: parseInt(match[2]) } : { x: 0, y: 0 };
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     const n = parseInt(inputValue, 10);
-
     if (isNaN(n) || n < 1 || n > 9999) {
-      setError('Please enter a natural number between 1 and 9999.');
+      setError('Please enter a number between 1 and 9999');
       setNumber(null);
       return;
     }
-
     setNumber(n);
     setError('');
   };
 
   const downloadSVG = () => {
-    if (!svgRef.current) return;
-
-    const svgElement = svgRef.current;
+    if (!svgRef.current || !number) return;
     const serializer = new XMLSerializer();
-    let source = serializer.serializeToString(svgElement);
-
-    // Ensure xmlns is present
-    if (!source.match(/^<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/)) {
-      source = source.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
-    }
-
-    // Add XML declaration
-    source = '<?xml version="1.0" standalone="no"?>\r\n' + source;
-
-    // Create download link
-    const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `runic-${number || 'number'}.svg`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const source = serializer.serializeToString(svgRef.current);
+    const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `cistercian-${number}.svg`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const components = number !== null ? decomposeNumber(number) : [];
-  // Use scale factor 2.0 (20x larger than original 0.1) to get ~40px runes
-  const scaleFactor = 2.0;
-  
-  // SVG display dimensions
-  const svgWidth = 100;
-  const svgHeight = 100;
-  
-  // Common position in ORIGINAL coordinate system where all runes will overlay
-  // This ensures all strokes attach to the same vertical line
-  const commonXOriginal = 2500; // Center of X range (700-4300)
-  const commonYOriginal = 6000;  // Where most runes are (units/tens around 6000-6500)
-  
-  // Calculate viewBox in transformed coordinate system
-  // After translate(0,687) scale(2.0,-2.0):
-  // - X: commonXOriginal * 2.0 = 5000
-  // - Y: (commonYOriginal - 687) * 2.0 = 10626, but flipped so from top it's 687 - (6000-687)*2 = negative
-  // Actually, let's use a simpler approach - viewBox in original coords, then transform
-  const viewBoxPadding = 300; // in original coordinates
-  const viewBoxX = commonXOriginal - viewBoxPadding;
-  const viewBoxY = commonYOriginal - viewBoxPadding;
-  const viewBoxWidth = viewBoxPadding * 2;
-  const viewBoxHeight = viewBoxPadding * 2;
-
-  // Extract base X and Y coordinates from path (first M command)
-  const getBaseCoords = (pathData) => {
-    const firstM = pathData.match(/^M\s*(\d+)\s+(\d+)/);
-    if (firstM) {
-      return { x: parseInt(firstM[1]), y: parseInt(firstM[2]) };
-    }
-    return { x: 0, y: 0 };
-  };
-  
-  // Translate path to a common position by adjusting the first M command
-  // and wrapping in a transform group for the rest
-  const translatePath = (pathData, targetX, targetY) => {
-    const base = getBaseCoords(pathData);
-    const xOffset = targetX - base.x;
-    const yOffset = targetY - base.y;
-    
-    // Adjust the first M command to the target position
-    let translated = pathData.replace(/^M\s*(\d+)\s+(\d+)/, (match, x, y) => {
-      return `M ${targetX} ${targetY}`;
-    });
-    
-    // For subsequent absolute coordinates, we need to adjust them
-    // But since most commands are relative (c, l), we'll use a transform approach
-    // Actually, let's just adjust the first M and let relative commands work from there
-    
-    return translated;
-  };
-
-  // Render paths - some runes have multiple paths (like 6, 60, 600, 6000, 800)
-  const renderPaths = (pathData, targetX, targetY) => {
-    // Split by 'M' to handle multiple paths (some runes like 6, 60, 600, 6000, 800 have two paths)
-    const paths = pathData.split(/(?=M)/).filter(p => p.trim());
-    
-    return paths.map((path, idx) => {
-      const base = getBaseCoords(path);
-      const xOffset = targetX - base.x;
-      const yOffset = targetY - base.y;
-      
-      // Adjust the first M command
-      let adjustedPath = path.replace(/^M\s*(\d+)\s+(\d+)/, (match, x, y) => {
-        return `M ${targetX} ${targetY}`;
-      });
-      
-      // Adjust absolute L commands (if any)
-      adjustedPath = adjustedPath.replace(/\s+L\s+(\d+)\s+([-\d]+)/g, (match, x, y) => {
-        return ` L ${parseInt(x) + xOffset} ${parseInt(y) + yOffset}`;
-      });
-      
-      return (
-        <path
-          key={idx}
-          d={adjustedPath.trim()}
-          fill="#000000"
-          stroke="none"
-        />
-      );
-    });
-  };
+  const anchorX = 1000;
+  const anchorY = 1000;
 
   return (
-    <div className="App">
-      <div style={{ 
-        maxWidth: '1200px', 
-        margin: '0 auto', 
-        padding: '40px 20px',
-        fontFamily: 'Arial, sans-serif'
-      }}>
-        <h1 style={{ 
-          color: '#1a1a2e', 
-          marginBottom: '30px',
-          fontSize: '2.5em',
-          textAlign: 'center'
-        }}>
-          Runic Number Translator
-        </h1>
+    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 font-sans">
+      <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 border border-slate-200">
+        <header className="text-center mb-8">
+          <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">Cistercian Numerals</h1>
+          <p className="text-slate-500 mt-2">Generate medieval monastic runes</p>
+        </header>
 
-        <form onSubmit={handleSubmit} style={{ marginBottom: '30px' }}>
-          <div style={{ marginBottom: '15px', textAlign: 'center' }}>
-            <label 
-              htmlFor="numberInput" 
-              style={{ 
-                display: 'block', 
-                marginBottom: '10px',
-                fontSize: '1.1em',
-                fontWeight: '500',
-                color: '#333'
-              }}
-            >
-          Enter a natural number (1 ≤ N ≤ 9999):
-        </label>
-        <input
-          id="numberInput"
-          type="number"
-          value={inputValue}
-              onChange={(e) => {
-                setInputValue(e.target.value);
-                setError('');
-              }}
-          min="1"
-          max="9999"
-          required
-              style={{ 
-                padding: '12px 15px',
-                fontSize: '1.1em',
-                width: '250px',
-                border: '2px solid #ddd',
-                borderRadius: '5px',
-                outline: 'none',
-                transition: 'border-color 0.3s',
-                marginRight: '10px'
-              }}
-              onFocus={(e) => e.target.style.borderColor = '#4a90e2'}
-              onBlur={(e) => e.target.style.borderColor = '#ddd'}
-            />
-            <button 
-              type="submit" 
-              style={{ 
-                padding: '12px 30px',
-                fontSize: '1.1em',
-                backgroundColor: '#4a90e2',
-                color: 'white',
-                border: 'none',
-                borderRadius: '5px',
-                cursor: 'pointer',
-                fontWeight: '500',
-                transition: 'background-color 0.3s'
-              }}
-              onMouseOver={(e) => e.target.style.backgroundColor = '#357abd'}
-              onMouseOut={(e) => e.target.style.backgroundColor = '#4a90e2'}
-            >
-          Generate Runic Representation
-        </button>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 mb-1 ml-1">Enter Number (1-9999)</label>
+            <div className="flex gap-2">
+              <input 
+                type="number" 
+                value={inputValue} 
+                onChange={(e) => setInputValue(e.target.value)} 
+                className="flex-1 px-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all text-lg"
+                placeholder="e.g. 1992"
+              />
+              <button 
+                type="submit" 
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition-colors shadow-lg shadow-indigo-200"
+              >
+                Generate
+              </button>
+            </div>
           </div>
-      </form>
+          {error && <p className="text-red-500 text-sm font-medium ml-1">✕ {error}</p>}
+        </form>
 
-        {error && (
-          <div style={{ 
-            color: '#d32f2f', 
-            marginBottom: '20px',
-            padding: '12px',
-            backgroundColor: '#ffebee',
-            borderRadius: '5px',
-            border: '1px solid #ffcdd2',
-            textAlign: 'center'
-          }}>
-            {error}
-        </div>
-      )}
-
-        {number !== null && components.length > 0 && (
-          <div style={{ marginTop: '40px' }}>
-            <h2 style={{ 
-              color: '#333',
-              marginBottom: '20px',
-              fontSize: '1.5em',
-              textAlign: 'center'
-            }}>
-              Runic Representation of {number}
-            </h2>
-            
-            <div style={{ 
-              marginBottom: '20px',
-              padding: '20px',
-              backgroundColor: '#f5f5f5',
-              borderRadius: '8px',
-              display: 'flex',
-              justifyContent: 'center',
-              overflowX: 'auto'
-            }}>
+        {number && (
+          <div className="mt-10 flex flex-col items-center animate-in fade-in zoom-in duration-300">
+            <div className="p-4 bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 relative group">
               <svg
                 ref={svgRef}
-                width={svgWidth}
-                height={svgHeight}
-                viewBox={`${centerX - 50} ${centerY - 40} 100 80`}
-                xmlns="http://www.w3.org/2000/svg"
-                preserveAspectRatio="xMidYMid meet"
-                style={{ 
-                  backgroundColor: 'white',
-                  border: '2px solid #ddd',
-                  borderRadius: '5px'
-                }}
+                width="240" 
+                height="240"
+                viewBox="800 500 400 1000" 
+                className="drop-shadow-sm"
               >
-                <g transform={`translate(0,687) scale(${scaleFactor},-${scaleFactor})`} fill="#000000" stroke="none">
-                  {components.map((component, index) => {
-                    const pathData = RUNES[component];
-                    
+                <g transform="translate(0, 2000) scale(1, -1)" fill="currentColor" className="text-slate-900">
+                  {components.map((comp) => {
+                    const pathData = RUNES[comp];
                     if (!pathData) return null;
+                    const start = getPathStartingPoint(pathData);
+                    let translateX = anchorX - start.x;
+                    let translateY = anchorY - start.y;
                     
-                    // All runes overlay at the same position in original coordinates
+                    if (comp >= 100 && comp <= 900) translateY -= 100;
+                    if (comp >= 10 && comp <= 90) translateX -= 120;
+
                     return (
-                      <g key={`${component}-${index}`}>
-                        {renderPaths(pathData, commonXOriginal, commonYOriginal)}
-                      </g>
+                      <path 
+                        key={comp} 
+                        d={pathData} 
+                        transform={`translate(${translateX}, ${translateY})`} 
+                      />
                     );
                   })}
                 </g>
               </svg>
             </div>
-
-            <div style={{ textAlign: 'center', marginTop: '20px' }}>
-              <button 
-                onClick={downloadSVG}
-                style={{ 
-                  padding: '12px 30px',
-                  fontSize: '1em',
-                  backgroundColor: '#28a745',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '5px',
-                  cursor: 'pointer',
-                  fontWeight: '500',
-                  transition: 'background-color 0.3s'
-                }}
-                onMouseOver={(e) => e.target.style.backgroundColor = '#218838'}
-                onMouseOut={(e) => e.target.style.backgroundColor = '#28a745'}
-              >
-                Download SVG Image
-              </button>
+            
+            <div className="mt-6 text-center">
+              <span className="text-slate-400 text-xs uppercase tracking-widest font-bold">Current Rune</span>
+              <p className="text-4xl font-black text-slate-800">{number}</p>
             </div>
 
-            <div style={{ 
-              marginTop: '20px',
-              color: '#666',
-              fontSize: '0.9em',
-              textAlign: 'center'
-            }}>
-              <p>Decomposition: {components.join(' + ')}</p>
-            </div>
+            <button 
+              onClick={downloadSVG}
+              className="mt-6 flex items-center gap-2 text-indigo-600 font-bold hover:text-indigo-800 transition-colors py-2 px-4 rounded-lg hover:bg-indigo-50"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a2 2 0 002 2h12 a2 2 0 002-2v-1M7 10l5 5m0 0l5-5m-5 5V3" />
+              </svg>
+              Download SVG
+            </button>
           </div>
         )}
       </div>
+      
+      <footer className="mt-8 text-slate-400 text-sm">
+        Aligning stems for historical accuracy
+      </footer>
     </div>
   );
 }
